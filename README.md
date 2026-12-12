@@ -13,6 +13,7 @@
 | **`O7CanHardware`** | LinkerHand **O7** | URDF 7 关节；CAN2.0 标准帧，1 Mbps |
 | **`FreedomCanHardware`** | Freedom **V1**（6-DOF） | URDF 6 关节；CAN2.0 扩展帧 |
 | **`InspireCanfdHardware`** | Inspire **RH56 系列**（E2 / F2） | URDF 6 关节；CAN FD 扩展帧 |
+| **`RyH2W0611CanHardware`** | 睿研 **RY-H2-W0611** | URDF 6 关节；经典 CAN 标准帧，1 Mbit/s |
 
 不支持：Freedom **V2**、夹爪。
 
@@ -292,3 +293,18 @@ O7 应使用经典 CAN 1 Mbps，接口通常应处于 `ERROR-ACTIVE`；大量 RX
 
 - ROS2：`hardware_interface`、`pluginlib`、`rclcpp`、`rclcpp_lifecycle`
 - 系统：Linux SocketCAN（`PF_CAN`），无额外第三方库
+
+## 睿研 RY-H2-W0611
+
+使用 `can_ros2_control/RyH2W0611CanHardware`，SocketCAN 配置为经典 CAN 1 Mbit/s。
+
+```bash
+ros2 launch basic_joint_controller hand.launch.py \
+  hand:=ruiyan type:=h2 hardware:=real_can direction:=1 \
+  can_interface:=can0 use_rviz:=false
+```
+
+- `direction:=1` 为左手，`direction:=-1` 为右手。
+- 状态查看使用 `ros2 topic echo /joint_states`。
+- 默认速度为 `0.9`（CAN 字段 1800），默认电流上限为 `0.5`（500 mA），`1.0` 对应 1000 mA。
+- 控制命令、六轴顺序和单侧接入见 `ruiyan_description/README.md`。

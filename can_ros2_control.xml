@@ -42,4 +42,12 @@
       Uses Inspire register protocol over CAN FD extended frames.
     </description>
   </class>
+  <class name="can_ros2_control/RyH2W0611CanHardware"
+         type="can_ros2_control::RyH2W0611CanHardware"
+         base_class_type="hardware_interface::SystemInterface">
+    <description>
+      Classical SocketCAN ros2_control hardware interface for the Ruiyan RY-H2-W0611.
+      Controls six motor IDs with normalized stroke, stroke rate, and current limit.
+    </description>
+  </class>
 </library>

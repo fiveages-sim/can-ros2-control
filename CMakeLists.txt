@@ -28,6 +28,7 @@ add_library(${PROJECT_NAME} SHARED
   src/hands/linkerhand/o7_can_hardware.cpp
   src/hands/freedom/freedom_can_hardware.cpp
   src/hands/inspire/inspire_canfd_hardware.cpp
+  src/hands/ruiyan/ry_h2_w0611_can_hardware.cpp
 )
 
 target_compile_features(${PROJECT_NAME} PUBLIC cxx_std_17)
