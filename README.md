@@ -13,7 +13,7 @@
 | **`O7CanHardware`** | LinkerHand **O7** | URDF 7 关节；CAN2.0 标准帧，1 Mbps |
 | **`FreedomCanHardware`** | Freedom **V1**（6-DOF） | URDF 6 关节；CAN2.0 扩展帧 |
 | **`InspireCanfdHardware`** | Inspire **RH56 系列**（E2 / F2） | URDF 6 关节；CAN FD 扩展帧 |
-| **`RyH2W0611CanHardware`** | 睿研 **RY-H2-W0611** | URDF 6 关节；经典 CAN 标准帧，1 Mbit/s |
+| **`RyH2W0611CanHardware`** | 睿研 **RY-H2-W0611** | 6 个主动关节、5 个从动关节；经典 CAN 标准帧，1 Mbit/s |
 
 不支持：Freedom **V2**、夹爪。
 
@@ -296,7 +296,7 @@ O7 应使用经典 CAN 1 Mbps，接口通常应处于 `ERROR-ACTIVE`；大量 RX
 
 ## 睿研 RY-H2-W0611
 
-使用 `can_ros2_control/RyH2W0611CanHardware`，SocketCAN 配置为经典 CAN 1 Mbit/s。
+使用 `can_ros2_control/RyH2W0611CanHardware`，驱动自动将已关闭的接口配置为经典 CAN 1 Mbit/s 并启动，需有相应的 sudo 权限。
 
 ```bash
 ros2 launch basic_joint_controller hand.launch.py \

@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cerrno>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <memory>
@@ -69,6 +71,67 @@ double bounded_real(const std::string& text, double lower, double upper)
     throw std::invalid_argument("parameter out of range: " + text);
   }
   return value;
+}
+
+void configure_classic_can(const std::string& name)
+{
+  if (name.empty() || name.size() >= IFNAMSIZ || name.front() == '-' ||
+      name.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.:-")
+        != std::string::npos)
+  {
+    throw std::invalid_argument("invalid CAN interface name: " + name);
+  }
+
+  const std::string query = "ip -details -oneline link show dev " + name;
+  FILE* pipe = popen(query.c_str(), "r");
+  if (!pipe)
+  {
+    throw std::runtime_error("cannot query " + name);
+  }
+  std::string details;
+  char buffer[512];
+  while (std::fgets(buffer, sizeof(buffer), pipe))
+  {
+    details += buffer;
+  }
+  if (pclose(pipe) != 0 || details.find("link/can ") == std::string::npos)
+  {
+    throw std::runtime_error("missing or non-CAN interface: " + name);
+  }
+
+  const auto start = details.find('<');
+  const auto end = details.find('>');
+  if (start == std::string::npos || end == std::string::npos || end <= start)
+  {
+    throw std::runtime_error("cannot read interface flags for " + name);
+  }
+  const auto flags = "," + details.substr(start + 1, end - start - 1) + ",";
+  const bool is_virtual = details.find(" vcan ") != std::string::npos;
+  if (flags.find(",UP,") != std::string::npos)
+  {
+    // Do not cycle a running bus shared with other devices.
+    if (is_virtual || (details.find(" mtu 16 ") != std::string::npos &&
+        details.find("bitrate 1000000 ") != std::string::npos))
+    {
+      return;
+    }
+    throw std::runtime_error(name + " is UP with incompatible settings; bring it DOWN first");
+  }
+
+  std::string command = "sudo -n ip link set " + name + " up";
+  if (!is_virtual)
+  {
+    command += " type can bitrate 1000000";
+    if (details.find(" mtu 72 ") != std::string::npos)
+    {
+      command += " fd off";
+    }
+  }
+  if (std::system(command.c_str()) != 0)
+  {
+    throw std::runtime_error("cannot start " + name + "; check sudo permissions for: " + command);
+  }
+  std::this_thread::sleep_for(100ms);
 }
 
 uint16_t encode_limit(double limit, uint16_t scale)
@@ -184,6 +247,7 @@ CallbackReturn RyH2W0611CanHardware::on_init(
       passive.state.fill(std::numeric_limits<double>::quiet_NaN());
       passive_joints_.push_back(passive);
     }
+    configure_classic_can(interface_);
   }
   catch (const std::exception& error)
   {
