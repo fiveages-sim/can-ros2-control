@@ -301,7 +301,7 @@ O7 应使用经典 CAN 1 Mbps，接口通常应处于 `ERROR-ACTIVE`；大量 RX
 ```bash
 ros2 launch basic_joint_controller hand.launch.py \
   hand:=ruiyan type:=h2 hardware:=real_can direction:=1 \
-  can_interface:=can0 use_rviz:=false
+  can_interface:=can0
 ```
 
 - `direction:=1` 为左手，`direction:=-1` 为右手。
