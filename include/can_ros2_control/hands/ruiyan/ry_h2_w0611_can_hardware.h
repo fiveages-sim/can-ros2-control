@@ -57,12 +57,12 @@ private:
   std::array<double, kMotorCount> full_stroke_rad_{};
   std::array<bool, kMotorCount> position_command_{};
   std::array<std::array<double, 3>, kMotorCount> commands_{};
-  std::array<std::array<double, 7>, kMotorCount> states_{};
+  std::array<std::array<double, 8>, kMotorCount> states_{};
   struct PassiveJoint
   {
     std::size_t source;
     std::array<double, 6> coefficients;
-    std::array<double, 2> state;
+    std::array<double, 3> state;
   };
   std::vector<PassiveJoint> passive_joints_;
   std::mutex io_mutex_;

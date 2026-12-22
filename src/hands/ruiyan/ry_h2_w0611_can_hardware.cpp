@@ -32,9 +32,10 @@ using Clock = std::chrono::steady_clock;
 using namespace std::chrono_literals;
 
 constexpr std::array<const char*, 3> kCommandInterfaces{"stroke", "max_vel", "max_torqe"};
-constexpr std::array<const char*, 7> kStateInterfaces{
-  "stroke", "stroke_rate", "current", "tactile_force", "fault_code", "position", "velocity"};
-constexpr std::array<const char*, 2> kPassiveInterfaces{"position", "velocity"};
+// H2 has no torque feedback. Keep effort last and zero even without CAN feedback.
+constexpr std::array<const char*, 8> kStateInterfaces{
+  "stroke", "stroke_rate", "current", "tactile_force", "fault_code", "position", "velocity", "effort"};
+constexpr std::array<const char*, 3> kPassiveInterfaces{"position", "velocity", "effort"};
 constexpr std::size_t kStrokeStateCount = 5;
 constexpr double kRadiansPerDegree = 0.017453292519943295;
 const auto kLogger = rclcpp::get_logger("RyH2W0611CanHardware");
@@ -212,6 +213,7 @@ CallbackReturn RyH2W0611CanHardware::on_init(
       }
       motor_ids_[i] = static_cast<uint8_t>(id);
       states_[i].fill(std::numeric_limits<double>::quiet_NaN());
+      states_[i].back() = 0.0;
       commands_[i].fill(std::numeric_limits<double>::quiet_NaN());
     }
     passive_joints_.clear();
@@ -245,6 +247,7 @@ CallbackReturn RyH2W0611CanHardware::on_init(
         throw std::invalid_argument("extra coefficients for " + it->name);
       }
       passive.state.fill(std::numeric_limits<double>::quiet_NaN());
+      passive.state.back() = 0.0;
       passive_joints_.push_back(passive);
     }
     configure_classic_can(interface_);
@@ -261,7 +264,8 @@ std::vector<hardware_interface::StateInterface::ConstSharedPtr>
 RyH2W0611CanHardware::on_export_state_interfaces()
 {
   std::vector<hardware_interface::StateInterface::ConstSharedPtr> interfaces;
-  interfaces.reserve(kMotorCount * kStateInterfaces.size() + passive_joints_.size() * 2);
+  interfaces.reserve(
+    kMotorCount * kStateInterfaces.size() + passive_joints_.size() * kPassiveInterfaces.size());
   for (std::size_t i = 0; i < kMotorCount; ++i)
   {
     const auto count = full_stroke_rad_[i] > 0.0 ? kStateInterfaces.size() : kStrokeStateCount;
@@ -369,11 +373,12 @@ return_type RyH2W0611CanHardware::read(const rclcpp::Time&, const rclcpp::Durati
         const double speed = state->velocity / 1000.0;
         states_[i] = {
           stroke, speed, state->current / 1000.0, state->touch / 100.0,
-          static_cast<double>(state->fault), stroke * full_stroke_rad_[i], speed * full_stroke_rad_[i]};
+          static_cast<double>(state->fault), stroke * full_stroke_rad_[i], speed * full_stroke_rad_[i], 0.0};
       }
       else
       {
         states_[i].fill(std::numeric_limits<double>::quiet_NaN());
+        states_[i].back() = 0.0;
       }
     }
     for (auto& passive : passive_joints_)
@@ -388,7 +393,7 @@ return_type RyH2W0611CanHardware::read(const rclcpp::Time&, const rclcpp::Durati
         slope = slope * x + angle;
         angle = angle * x + passive.coefficients[j];
       }
-      passive.state = {angle * kRadiansPerDegree, slope * motor[kStrokeStateCount + 1]};
+      passive.state = {angle * kRadiansPerDegree, slope * motor[kStrokeStateCount + 1], 0.0};
     }
   }
   return return_type::OK;
