@@ -212,8 +212,9 @@ CallbackReturn RyH2W0611CanHardware::on_init(
         throw std::invalid_argument("duplicate motor ID " + std::to_string(id));
       }
       motor_ids_[i] = static_cast<uint8_t>(id);
-      states_[i].fill(std::numeric_limits<double>::quiet_NaN());
-      states_[i].back() = 0.0;
+      // Initialize state interfaces to finite zeros so joint_state_broadcaster /
+      // robot_state_publisher never emit NaN transforms before activation or on failure.
+      states_[i].fill(0.0);
       commands_[i].fill(std::numeric_limits<double>::quiet_NaN());
     }
     passive_joints_.clear();
@@ -246,8 +247,7 @@ CallbackReturn RyH2W0611CanHardware::on_init(
       {
         throw std::invalid_argument("extra coefficients for " + it->name);
       }
-      passive.state.fill(std::numeric_limits<double>::quiet_NaN());
-      passive.state.back() = 0.0;
+      passive.state.fill(0.0);
       passive_joints_.push_back(passive);
     }
     configure_classic_can(interface_);
@@ -377,13 +377,21 @@ return_type RyH2W0611CanHardware::read(const rclcpp::Time&, const rclcpp::Durati
       }
       else
       {
-        states_[i].fill(std::numeric_limits<double>::quiet_NaN());
+        // Hold the last valid finite position/stroke on missing CAN reply and zero velocities
+        // instead of publishing NaN into /joint_states and breaking TF / RViz.
+        states_[i][1] = 0.0;
+        states_[i][6] = 0.0;
         states_[i].back() = 0.0;
       }
     }
     for (auto& passive : passive_joints_)
     {
       const auto& motor = states_[passive.source];
+      if (!std::isfinite(motor[kStrokeStateCount]) || !std::isfinite(motor[kStrokeStateCount + 1]))
+      {
+        passive.state[1] = 0.0;
+        continue;
+      }
       const double x = motor[kStrokeStateCount] / kRadiansPerDegree;
       // Horner evaluation in degrees. The derivative is also valid in rad/rad.
       double angle = passive.coefficients.front();
@@ -393,7 +401,16 @@ return_type RyH2W0611CanHardware::read(const rclcpp::Time&, const rclcpp::Durati
         slope = slope * x + angle;
         angle = angle * x + passive.coefficients[j];
       }
-      passive.state = {angle * kRadiansPerDegree, slope * motor[kStrokeStateCount + 1], 0.0};
+      const double pos_rad = angle * kRadiansPerDegree;
+      const double vel_rad = slope * motor[kStrokeStateCount + 1];
+      if (std::isfinite(pos_rad) && std::isfinite(vel_rad))
+      {
+        passive.state = {pos_rad, vel_rad, 0.0};
+      }
+      else
+      {
+        passive.state[1] = 0.0;
+      }
     }
   }
   return return_type::OK;
@@ -452,6 +469,12 @@ bool RyH2W0611CanHardware::open_socket()
 std::optional<ruiyan::Feedback> RyH2W0611CanHardware::exchange(
   uint8_t id, const std::optional<ruiyan::Target>& target, std::chrono::milliseconds timeout)
 {
+  // Drain any stale late replies sitting in the socket buffer before issuing the next request.
+  can_frame stale{};
+  while (recv(socket_fd_, &stale, sizeof(stale), MSG_DONTWAIT) == sizeof(stale))
+  {
+  }
+
   can_frame request{};
   request.can_id = id;
   if (target)
@@ -507,6 +530,9 @@ void RyH2W0611CanHardware::poll_bus()
   const auto period = std::chrono::nanoseconds{1000000000 / poll_hz_};
   bool motion_inhibited = false;
   Feedback latest = feedback_;
+  std::array<unsigned, kMotorCount> miss_counts{};
+  std::array<Clock::time_point, kMotorCount> last_miss_warn{};
+  constexpr unsigned kMaxConsecutiveMisses = 5;
   while (true)
   {
     Targets requested;
@@ -534,10 +560,37 @@ void RyH2W0611CanHardware::poll_bus()
         motion_inhibited = true;
       }
       const bool move = !motion_inhibited && changed;
-      latest[i] = exchange(motor_ids_[i], move ? requested[i] : std::nullopt, timeout_);
+      const auto cmd = move ? requested[i] : std::nullopt;
+      auto reply = exchange(motor_ids_[i], cmd, timeout_);
+      if (!reply)
+      {
+        // Retry once on transient USB-CAN jitter before counting a missed frame.
+        reply = exchange(motor_ids_[i], cmd, timeout_);
+      }
+      if (reply)
+      {
+        miss_counts[i] = 0;
+        latest[i] = reply;
+      }
+      else
+      {
+        ++miss_counts[i];
+        const auto now = Clock::now();
+        if (last_miss_warn[i] == Clock::time_point{} || now - last_miss_warn[i] >= 2s)
+        {
+          RCLCPP_WARN(
+            kLogger, "Motor %u missed %u consecutive CAN reply(ies) on %s (holding last position)",
+            motor_ids_[i], miss_counts[i], interface_.c_str());
+          last_miss_warn[i] = now;
+        }
+        if (miss_counts[i] >= kMaxConsecutiveMisses)
+        {
+          latest[i] = std::nullopt;
+        }
+      }
       if (move)
       {
-        if (latest[i] && latest[i]->fault == 0)
+        if (reply && reply->fault == 0)
         {
           last_command[i] = requested[i];
         }
@@ -545,7 +598,7 @@ void RyH2W0611CanHardware::poll_bus()
         {
           RCLCPP_ERROR(
             kLogger, "Motor %u control failed (fault %d, -1=no reply); motion inhibited until reactivation",
-            motor_ids_[i], latest[i] ? static_cast<int>(latest[i]->fault) : -1);
+            motor_ids_[i], reply ? static_cast<int>(reply->fault) : -1);
           motion_inhibited = true;
         }
       }
